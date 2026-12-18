@@ -1,0 +1,62 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  syntax-check:
+    name: 1. Syntax Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.11.1'
+      - name: Check index.js syntax
+        run: node --check index.js
+
+  dockerfile-lint:
+    name: 2. Dockerfile Check
+    needs: syntax-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Dockerfile structure
+        run: |
+          test -f Dockerfile
+          grep -q "AS builder" Dockerfile
+          grep -q "AS runner" Dockerfile
+          grep -q "EXPOSE 3000" Dockerfile
+
+  docker-build:
+    name: 3. Docker Build
+    needs: dockerfile-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build multi-stage image
+        run: docker build -t latihan-app:ci .
+
+  smoke-test:
+    name: 4. Runtime Smoke Test
+    needs: docker-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image for smoke test
+        run: docker build -t latihan-app:ci .
+      - name: Start container and verify HTTP 200
+        run: |
+          docker run -d --name latihan-ci -p 3000:3000 latihan-app:ci
+          sleep 2
+          docker ps -f name=latihan-ci
+          docker logs latihan-ci
+          BODY=$(curl -fsS http://localhost:3000)
+          echo "Response: $BODY"
+          test "$BODY" = "OK"
+      - name: Cleanup
+        if: always()
+        run: docker rm -f latihan-ci || true
